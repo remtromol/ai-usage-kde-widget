@@ -5,7 +5,7 @@ import org.kde.plasma.components as PlasmaComponents
 import org.kde.kirigami as Kirigami
 import "UsageLogic.js" as Logic
 
-// Usage statistics, burn-rate metrics, trend chart, and depletion probability forecast.
+// Usage statistics, daily budget warnings, trend chart, and Bayesian forecast.
 ColumnLayout {
     id: panel
 
@@ -36,7 +36,7 @@ ColumnLayout {
         return list
     }
 
-    // Pick user's chosen entry, or default to the highest-risk active window.
+    // Pick user's chosen entry, or default to the highest-attention active window.
     readonly property var currentEntry: {
         if (panel.entries.length === 0)
             return null
@@ -51,8 +51,10 @@ ColumnLayout {
         for (const item of panel.entries) {
             const a = item.analytics
             const prob = a ? Number(a.depletion_probability || 0) : 0
+            const dailyBoost = (a && a.daily_warning_level === "exceeded") ? 35
+                : ((a && a.daily_warning_level === "approaching") ? 15 : 0)
             // Prefer active at-risk windows over already-depleted 100% ones when auto-selecting
-            const score = (a && a.risk_level === "depleted") ? 50 : prob
+            const score = (a && a.risk_level === "depleted") ? 50 : Math.min(99, prob + dailyBoost)
             if (score > bestScore) {
                 bestScore = score
                 best = item
@@ -63,6 +65,11 @@ ColumnLayout {
 
     readonly property var analytics: panel.currentEntry ? panel.currentEntry.analytics : null
     readonly property var currentWindow: panel.currentEntry ? panel.currentEntry.window : null
+    readonly property bool isDailyWindow: !!panel.analytics && panel.analytics.rate_unit === "day"
+    readonly property string dailyWarningLevel: panel.analytics
+        ? String(panel.analytics.daily_warning_level || "ok") : "ok"
+    readonly property string dailyBudgetMode: panel.analytics
+        ? String(panel.analytics.daily_budget_mode || "fixed") : "fixed"
     readonly property int probability: panel.analytics ? Number(panel.analytics.depletion_probability || 0) : 0
     readonly property string riskLevel: panel.analytics ? String(panel.analytics.risk_level || "low") : "low"
     readonly property real projUsed: panel.analytics
@@ -95,13 +102,60 @@ ColumnLayout {
         return Kirigami.Theme.positiveTextColor
     }
 
-    function formatRate(value) {
+    function effectivePillRisk(a) {
+        if (!a)
+            return "low"
+        const base = String(a.risk_level || "low")
+        if (base === "low" && a.daily_warning_level === "exceeded")
+            return "moderate"
+        return base
+    }
+
+    function formatHourlyRate(value) {
         if (value === null || value === undefined || !isFinite(Number(value)))
             return "—"
         const num = Number(value)
         const decimals = num >= 10 ? 0 : 1
         return i18nc("@label burn rate per hour", "%1%/h",
             num.toLocaleString(Qt.locale(), "f", decimals))
+    }
+
+    function formatDailyRate(value) {
+        if (value === null || value === undefined || !isFinite(Number(value)))
+            return "—"
+        const num = Number(value)
+        const decimals = num >= 20 ? 0 : 1
+        return i18nc("@label burn rate per day", "%1%/d",
+            num.toLocaleString(Qt.locale(), "f", decimals))
+    }
+
+    function formatPercentValue(value) {
+        if (value === null || value === undefined || !isFinite(Number(value)))
+            return "—"
+        const num = Number(value)
+        const decimals = num >= 20 ? 0 : 1
+        return i18nc("@label percent value", "%1%",
+            num.toLocaleString(Qt.locale(), "f", decimals))
+    }
+
+    function dailyWarningText() {
+        const a = panel.analytics
+        if (!a || !panel.isDailyWindow)
+            return ""
+        const used24 = panel.formatPercentValue(a.used_last_24h)
+        const budget = panel.formatDailyRate(a.daily_budget_per_day)
+        const isDynamic = panel.dailyBudgetMode === "dynamic"
+        if (panel.dailyWarningLevel === "exceeded") {
+            return isDynamic
+                ? i18nc("@info 24h warning dynamic", "Last 24h: %1 used · over %2 allowance", used24, budget)
+                : i18nc("@info 24h warning fixed", "Last 24h: %1 used · over %2 budget", used24, budget)
+        }
+        if (panel.dailyWarningLevel === "approaching") {
+            return isDynamic
+                ? i18nc("@info 24h near dynamic", "Last 24h: %1 used · near %2 allowance", used24, budget)
+                : i18nc("@info 24h near fixed", "Last 24h: %1 used · near %2 budget", used24, budget)
+        }
+        return ""
     }
 
     function etaText() {
@@ -172,8 +226,7 @@ ColumnLayout {
                 required property var modelData
                 readonly property bool selected: panel.currentEntry
                     && panel.currentEntry.key === pill.modelData.key
-                readonly property string pillRisk: pill.modelData.analytics
-                    ? String(pill.modelData.analytics.risk_level || "low") : "low"
+                readonly property string pillRisk: panel.effectivePillRisk(pill.modelData.analytics)
 
                 implicitWidth: pillRow.implicitWidth + Kirigami.Units.largeSpacing
                 implicitHeight: pillRow.implicitHeight + Kirigami.Units.smallSpacing
@@ -214,7 +267,7 @@ ColumnLayout {
         }
     }
 
-    // Depletion Probability & Run-Out Forecast Card
+    // Run-Out Forecast & 24h Daily Budget Warning Card
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: probContent.implicitHeight + Kirigami.Units.largeSpacing * 2
@@ -250,6 +303,52 @@ ColumnLayout {
                     font.bold: true
                     color: panel.riskLevel === "low" ? Kirigami.Theme.textColor : panel.riskColor(panel.riskLevel)
                     elide: Text.ElideRight
+                }
+            }
+
+            // Rolling 24h Daily Budget Warning Banner (exceeded or approaching)
+            Rectangle {
+                id: dailyWarnBanner
+                readonly property bool showBanner: panel.isDailyWindow
+                    && (panel.dailyWarningLevel === "exceeded" || panel.dailyWarningLevel === "approaching")
+                readonly property color warnColor: panel.dailyWarningLevel === "exceeded"
+                    ? Kirigami.Theme.negativeTextColor
+                    : Kirigami.Theme.neutralTextColor
+
+                visible: showBanner
+                Layout.fillWidth: true
+                implicitHeight: warnRow.implicitHeight + Kirigami.Units.smallSpacing
+                radius: Kirigami.Units.cornerRadius
+                color: Qt.rgba(warnColor.r, warnColor.g, warnColor.b, 0.14)
+                border.width: 1
+                border.color: Qt.rgba(warnColor.r, warnColor.g, warnColor.b, 0.35)
+
+                RowLayout {
+                    id: warnRow
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        verticalCenter: parent.verticalCenter
+                        leftMargin: Kirigami.Units.smallSpacing
+                        rightMargin: Kirigami.Units.smallSpacing
+                    }
+                    spacing: Kirigami.Units.smallSpacing / 2
+
+                    Kirigami.Icon {
+                        source: "dialog-warning-symbolic"
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                        isMask: true
+                        color: dailyWarnBanner.warnColor
+                    }
+                    PlasmaComponents.Label {
+                        Layout.fillWidth: true
+                        text: panel.dailyWarningText()
+                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                        font.bold: true
+                        color: dailyWarnBanner.warnColor
+                        elide: Text.ElideRight
+                    }
                 }
             }
 
@@ -330,14 +429,59 @@ ColumnLayout {
         }
     }
 
-    // Compact Statistics Row (Burn Rate, Safe Pace)
+    // Compact Statistics Row:
+    // - Weekly / multi-day windows: [Last 24h] [Daily Pace] [Daily Budget / Allowance]
+    // - Session / short windows:    [Burn Rate] [Safe Pace]
     GridLayout {
         Layout.fillWidth: true
-        columns: 2
+        columns: panel.isDailyWindow ? 3 : 2
         columnSpacing: Kirigami.Units.smallSpacing
         rowSpacing: Kirigami.Units.smallSpacing
 
-        // Tile 1: Burn Rate
+        // Weekly-only Tile: Last 24h Usage
+        Rectangle {
+            id: used24Tile
+            visible: panel.isDailyWindow
+            Layout.fillWidth: true
+            implicitHeight: used24Col.implicitHeight + Kirigami.Units.smallSpacing * 2
+            radius: Kirigami.Units.cornerRadius
+            color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.05)
+
+            readonly property color valueColor: panel.dailyWarningLevel === "exceeded"
+                ? Kirigami.Theme.negativeTextColor
+                : (panel.dailyWarningLevel === "approaching"
+                    ? Kirigami.Theme.neutralTextColor
+                    : Kirigami.Theme.textColor)
+
+            ColumnLayout {
+                id: used24Col
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    verticalCenter: parent.verticalCenter
+                    margins: Kirigami.Units.smallSpacing
+                }
+                spacing: 2
+
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: i18nc("@label", "Last 24h")
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.65
+                    elide: Text.ElideRight
+                }
+                PlasmaComponents.Label {
+                    Layout.fillWidth: true
+                    text: panel.formatPercentValue(panel.analytics ? panel.analytics.used_last_24h : null)
+                    font.bold: true
+                    font.features: ({ "tnum": 1 })
+                    color: used24Tile.valueColor
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        // Tile: Daily Pace (Weekly) / Burn Rate (Session)
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: burnCol.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -356,14 +500,18 @@ ColumnLayout {
 
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
-                    text: i18nc("@label", "Burn Rate")
+                    text: panel.isDailyWindow
+                        ? i18nc("@label", "Daily Pace")
+                        : i18nc("@label", "Burn Rate")
                     font: Kirigami.Theme.smallFont
                     opacity: 0.65
                     elide: Text.ElideRight
                 }
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
-                    text: panel.formatRate(panel.analytics ? panel.analytics.burn_rate_per_hour : null)
+                    text: panel.isDailyWindow
+                        ? panel.formatDailyRate(panel.analytics ? panel.analytics.burn_rate_per_day : null)
+                        : panel.formatHourlyRate(panel.analytics ? panel.analytics.burn_rate_per_hour : null)
                     font.bold: true
                     font.features: ({ "tnum": 1 })
                     elide: Text.ElideRight
@@ -371,7 +519,7 @@ ColumnLayout {
             }
         }
 
-        // Tile 2: Safe Pace
+        // Tile: Daily Budget or Dynamic Allowance (Weekly) / Safe Pace (Session)
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: safeCol.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -390,14 +538,20 @@ ColumnLayout {
 
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
-                    text: i18nc("@label", "Safe Pace")
+                    text: panel.isDailyWindow
+                        ? (panel.dailyBudgetMode === "dynamic"
+                            ? i18nc("@label dynamic remaining daily budget", "Allowance")
+                            : i18nc("@label day 1 fixed daily budget", "Daily Budget"))
+                        : i18nc("@label", "Safe Pace")
                     font: Kirigami.Theme.smallFont
                     opacity: 0.65
                     elide: Text.ElideRight
                 }
                 PlasmaComponents.Label {
                     Layout.fillWidth: true
-                    text: panel.formatRate(panel.analytics ? panel.analytics.safe_pace_per_hour : null)
+                    text: panel.isDailyWindow
+                        ? panel.formatDailyRate(panel.analytics ? panel.analytics.daily_budget_per_day : null)
+                        : panel.formatHourlyRate(panel.analytics ? panel.analytics.safe_pace_per_hour : null)
                     font.bold: true
                     font.features: ({ "tnum": 1 })
                     elide: Text.ElideRight
@@ -435,13 +589,21 @@ ColumnLayout {
                 }
                 PlasmaComponents.Label {
                     text: {
-                        const count = panel.analytics ? Number(panel.analytics.sample_count || 0) : 0
+                        const a = panel.analytics
+                        if (a && a.pace_delta !== null && a.pace_delta !== undefined && isFinite(Number(a.pace_delta))) {
+                            const delta = Math.round(Number(a.pace_delta))
+                            if (delta >= 2)
+                                return i18nc("@info ahead of pace", "+%1% buffer", delta)
+                            if (delta <= -2)
+                                return i18nc("@info behind pace", "%1% over pace", Math.abs(delta))
+                        }
+                        const count = a ? Number(a.sample_count || 0) : 0
                         return count > 0
                             ? i18ncp("@info sample count", "%1 reading", "%1 readings", count)
                             : i18nc("@info initial sample", "Live snapshot")
                     }
                     font: Kirigami.Theme.smallFont
-                    opacity: 0.55
+                    opacity: 0.65
                 }
             }
 
@@ -455,10 +617,18 @@ ColumnLayout {
                 readonly property color lineColor: panel.riskColor(panel.riskLevel)
                 readonly property color fgColor: Kirigami.Theme.textColor
                 readonly property real projectedVal: panel.analytics ? Number(panel.analytics.projected_used_at_reset || 0) : 0
+                readonly property real expectedNowVal: (panel.analytics && panel.analytics.expected_used_now !== null
+                    && panel.analytics.expected_used_now !== undefined)
+                    ? Number(panel.analytics.expected_used_now) : -1
+                readonly property double startMs: panel.currentWindow && panel.currentWindow.starts_at
+                    ? Date.parse(panel.currentWindow.starts_at) : NaN
+                readonly property double resetMs: panel.currentWindow && panel.currentWindow.resets_at
+                    ? Date.parse(panel.currentWindow.resets_at) : NaN
 
                 onPointsChanged: requestPaint()
                 onLineColorChanged: requestPaint()
                 onProjectedValChanged: requestPaint()
+                onExpectedNowValChanged: requestPaint()
                 onWidthChanged: requestPaint()
 
                 onPaint: {
@@ -502,6 +672,28 @@ ColumnLayout {
                     const historyW = plotW * 0.72
                     const projStartX = padLeft + historyW
                     const projEndX = padLeft + plotW
+
+                    // Even-pace guide line (uniform budget trajectory from first sample -> now -> 100% at reset)
+                    if (trendCanvas.expectedNowVal >= 0) {
+                        let expectedStart = 0
+                        if (isFinite(trendCanvas.startMs) && isFinite(trendCanvas.resetMs)
+                                && trendCanvas.resetMs > trendCanvas.startMs) {
+                            expectedStart = Math.max(
+                                0,
+                                Math.min(100, 100 * (pts[0].t - trendCanvas.startMs) / (trendCanvas.resetMs - trendCanvas.startMs))
+                            )
+                        }
+                        ctx.save()
+                        ctx.strokeStyle = Qt.rgba(fgColor.r, fgColor.g, fgColor.b, 0.22)
+                        ctx.lineWidth = 1
+                        ctx.setLineDash([2, 4])
+                        ctx.beginPath()
+                        ctx.moveTo(padLeft, yFor(expectedStart))
+                        ctx.lineTo(projStartX, yFor(trendCanvas.expectedNowVal))
+                        ctx.lineTo(projEndX, yFor(100))
+                        ctx.stroke()
+                        ctx.restore()
+                    }
 
                     const coords = []
                     if (pts.length === 1) {

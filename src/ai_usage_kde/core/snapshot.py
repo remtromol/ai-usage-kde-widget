@@ -83,7 +83,7 @@ def provider_dict(
             history_store.query_samples(
                 usage.provider_id,
                 window.kind,
-                since=reference_now - timedelta(days=14),
+                since=reference_now - timedelta(days=28),
             )
             if history_store is not None
             else ()

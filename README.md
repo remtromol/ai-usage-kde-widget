@@ -31,8 +31,9 @@ Only installed tools are shown. All other providers from upstream have been remo
 - **Usage Statistics & Forecast panel.** Switch between any active quota window (`Session`, `Weekly`, `Claude`, `Claude Weekly`) to view:
   - **Run-out ETA**: Estimates when you'll hit 100% at your current pace, or confirms you're on track to last until reset.
   - **Estimated usage/left at reset**: Shows the projected percentage when the reset arrives along with a shaded likely range band (respecting the **Left / Used** toggle).
-  - **Burn Rate vs. Safe Pace**: Compares your weighted recent consumption (`%/h`) against the maximum sustainable pace (`%/h`) to make it to reset.
-  - **Usage Trend & Projection chart**: Live sparkline of recorded readings plus a dashed projection trajectory.
+  - **Rolling 24h Daily Budget & Allowance warnings**: Weekly windows warn at `14.3%/day` on Day 1 after reset, then switch on Day 2+ to a dynamic remaining daily allowance (`remaining % / remaining days`) measured over the rolling last 24 hours.
+  - **Bayesian Daily Pace vs. Hourly Session Burn**: Weekly quotas forecast in `%/day` (shrinking early-week bursts toward historical weekly pace), while 5-hour session windows track active `%/h` burn rate vs. safe pace.
+  - **Usage Trend & Projection chart**: Live sparkline of recorded readings, uniform even-pace guide line, schedule buffer/deficit readout, and dashed projection trajectory.
 - **Local SQLite history.** Readings are stored locally in `~/.local/share/ai-usage-kde/usage_history.db` (deduplicated, automatic 30-day retention, zero external dependencies) so forecasts improve over time.
 - **Left or used.** Toggle between remaining and used percentages from the popup header. Bars turn orange at 60% used and red at 85%.
 - **Panel metrics & native styling.** Pick which metrics appear in the panel (`S`, `W`, `Cl`, `ClW`, etc.) with native Plasma/Kirigami theming and locale formatting.

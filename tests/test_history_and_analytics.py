@@ -1,4 +1,4 @@
-"""Unit tests for provider filtering, SQLite history store, and depletion analytics."""
+"""Unit tests for provider filtering, SQLite history store, and Bayesian/24h analytics."""
 
 from __future__ import annotations
 
@@ -45,20 +45,17 @@ class TestUsageHistoryStore(unittest.TestCase):
             )
 
             self.assertEqual(store.record_snapshot([usage], recorded_at=NOW), 1)
-            # Same reading 10 seconds later is skipped
             usage.last_updated = NOW + timedelta(seconds=10)
             self.assertEqual(
                 store.record_snapshot([usage], recorded_at=NOW + timedelta(seconds=10)),
                 0,
             )
-            # Changed reading 20 seconds later is recorded
             window.used_percent = 30.0
             usage.last_updated = NOW + timedelta(seconds=20)
             self.assertEqual(
                 store.record_snapshot([usage], recorded_at=NOW + timedelta(seconds=20)),
                 1,
             )
-            # Unchanged reading after interval is recorded
             usage.last_updated = NOW + timedelta(seconds=90)
             self.assertEqual(
                 store.record_snapshot([usage], recorded_at=NOW + timedelta(seconds=90)),
@@ -85,7 +82,7 @@ class TestAnalytics(unittest.TestCase):
         self.assertEqual(result["hours_to_exhaustion"], 0.0)
         self.assertTrue(result["exhausts_before_reset"])
 
-    def test_fast_burn_history_produces_high_probability_and_eta(self) -> None:
+    def test_fast_burn_session_produces_high_probability_and_eta(self) -> None:
         resets_at = NOW + timedelta(hours=3)
         starts_at = NOW - timedelta(hours=2)
         window = UsageWindow(
@@ -95,7 +92,6 @@ class TestAnalytics(unittest.TestCase):
             resets_at=resets_at,
             starts_at=starts_at,
         )
-        # Burning ~35%/hr over the last 2 hours -> 30% left runs out in ~0.85h (< 3h reset)
         samples = [
             UsageSample(NOW - timedelta(minutes=90), "antigravity", "session", 18.0, resets_at),
             UsageSample(NOW - timedelta(minutes=60), "antigravity", "session", 36.0, resets_at),
@@ -103,6 +99,7 @@ class TestAnalytics(unittest.TestCase):
             UsageSample(NOW - timedelta(minutes=5), "antigravity", "session", 67.0, resets_at),
         ]
         result = compute_window_analytics(window, samples, NOW)
+        self.assertEqual(result["rate_unit"], "hour")
         self.assertGreaterEqual(result["depletion_probability"], 70)
         self.assertEqual(result["risk_level"], "high")
         self.assertTrue(result["exhausts_before_reset"])
@@ -111,25 +108,121 @@ class TestAnalytics(unittest.TestCase):
         self.assertGreater(result["projected_used_at_reset"], 100.0)
         self.assertGreaterEqual(len(result["history_points"]), 4)
 
-    def test_slow_burn_produces_low_probability(self) -> None:
-        resets_at = NOW + timedelta(days=6, hours=22)
-        starts_at = NOW - timedelta(hours=2)
-        window = UsageWindow(
+    def test_day1_fixed_14_3_budget_and_no_burst_explosion(self) -> None:
+        resets_at = NOW + timedelta(days=6, hours=21)
+        starts_at = NOW - timedelta(hours=3)
+        # Burning 10% in 3 hours on Day 1 is normal (~10%/day <= 14.3%/day)
+        window_ok = UsageWindow(
             caption="Weekly",
             kind="weekly",
-            used_percent=1.0,
+            used_percent=10.0,
             resets_at=resets_at,
             starts_at=starts_at,
         )
-        samples = [
-            UsageSample(NOW - timedelta(hours=2), "antigravity", "weekly", 0.5, resets_at),
-            UsageSample(NOW - timedelta(hours=1), "antigravity", "weekly", 0.7, resets_at),
-            UsageSample(NOW - timedelta(minutes=10), "antigravity", "weekly", 0.9, resets_at),
+        samples_ok = [
+            UsageSample(NOW - timedelta(hours=2), "antigravity", "weekly", 3.0, resets_at),
+            UsageSample(NOW - timedelta(hours=1), "antigravity", "weekly", 7.0, resets_at),
         ]
-        result = compute_window_analytics(window, samples, NOW)
-        self.assertLess(result["depletion_probability"], 35)
-        self.assertEqual(result["risk_level"], "low")
-        self.assertFalse(result["exhausts_before_reset"])
+        res_ok = compute_window_analytics(window_ok, samples_ok, NOW)
+        self.assertEqual(res_ok["rate_unit"], "day")
+        self.assertEqual(res_ok["daily_budget_mode"], "fixed")
+        self.assertAlmostEqual(res_ok["daily_budget_per_day"], 14.3, places=1)
+        self.assertAlmostEqual(res_ok["used_last_24h"], 10.0, places=1)
+        self.assertEqual(res_ok["daily_warning_level"], "ok")
+        self.assertFalse(res_ok["exhausts_before_reset"])
+        self.assertAlmostEqual(res_ok["projected_used_at_reset"], 70.0, places=1)
+
+        # Crossing 14.3% on Day 1 triggers the exceeded warning
+        window_over = UsageWindow(
+            caption="Weekly",
+            kind="weekly",
+            used_percent=15.5,
+            resets_at=resets_at,
+            starts_at=starts_at,
+        )
+        res_over = compute_window_analytics(window_over, samples_ok, NOW)
+        self.assertEqual(res_over["daily_budget_mode"], "fixed")
+        self.assertEqual(res_over["daily_warning_level"], "exceeded")
+        self.assertAlmostEqual(res_over["used_last_24h"], 15.5, places=1)
+
+    def test_day2_switches_to_dynamic_remaining_allowance_over_rolling_24h(self) -> None:
+        # 32h into a 168h week (136h = 5.67d left); user skipped Day 1 (0% used until 2h ago)
+        starts_at = NOW - timedelta(hours=32)
+        resets_at = starts_at + timedelta(days=7)
+        samples = [
+            UsageSample(NOW - timedelta(hours=26), "antigravity", "weekly", 0.0, resets_at),
+            UsageSample(NOW - timedelta(hours=2), "antigravity", "weekly", 0.0, resets_at),
+            UsageSample(NOW - timedelta(hours=1), "antigravity", "weekly", 8.0, resets_at),
+        ]
+        # 16% burned in the last 2h: exceeds 14.3% fixed, but under ~17.4%/d dynamic allowance!
+        window_under_dyn = UsageWindow(
+            caption="Weekly",
+            kind="weekly",
+            used_percent=16.0,
+            resets_at=resets_at,
+            starts_at=starts_at,
+        )
+        res_under = compute_window_analytics(window_under_dyn, samples, NOW)
+        self.assertEqual(res_under["daily_budget_mode"], "dynamic")
+        self.assertGreater(res_under["daily_budget_per_day"], 17.0)
+        self.assertAlmostEqual(res_under["used_last_24h"], 16.0, places=1)
+        self.assertNotEqual(res_under["daily_warning_level"], "exceeded")
+
+        # 19% burned in the last 2h exceeds the ~17.4%/d dynamic allowance
+        window_over_dyn = UsageWindow(
+            caption="Weekly",
+            kind="weekly",
+            used_percent=19.0,
+            resets_at=resets_at,
+            starts_at=starts_at,
+        )
+        res_over = compute_window_analytics(window_over_dyn, samples, NOW)
+        self.assertEqual(res_over["daily_budget_mode"], "dynamic")
+        self.assertEqual(res_over["daily_warning_level"], "exceeded")
+
+        # Heavy Day 1 (30% burned 28h ago, 0% in rolling last 24h) tightens Day 2 allowance < 14.3%
+        samples_heavy_d1 = [
+            UsageSample(NOW - timedelta(hours=30), "antigravity", "weekly", 10.0, resets_at),
+            UsageSample(NOW - timedelta(hours=28), "antigravity", "weekly", 30.0, resets_at),
+            UsageSample(NOW - timedelta(hours=20), "antigravity", "weekly", 30.0, resets_at),
+        ]
+        window_after_heavy = UsageWindow(
+            caption="Weekly",
+            kind="weekly",
+            used_percent=30.0,
+            resets_at=resets_at,
+            starts_at=starts_at,
+        )
+        res_tight = compute_window_analytics(window_after_heavy, samples_heavy_d1, NOW)
+        self.assertEqual(res_tight["daily_budget_mode"], "dynamic")
+        self.assertAlmostEqual(res_tight["used_last_24h"], 0.0, places=1)
+        self.assertLess(res_tight["daily_budget_per_day"], 13.0)
+        self.assertEqual(res_tight["daily_warning_level"], "ok")
+
+    def test_bayesian_prior_moderates_early_cycle_forecast(self) -> None:
+        prev_reset = NOW - timedelta(hours=4)
+        curr_start = prev_reset
+        curr_reset = curr_start + timedelta(days=7)
+        samples = [
+            # Prior week: steady ~8%/day (56% over 7 days)
+            UsageSample(prev_reset - timedelta(days=6), "antigravity", "weekly", 8.0, prev_reset),
+            UsageSample(prev_reset - timedelta(days=3), "antigravity", "weekly", 32.0, prev_reset),
+            UsageSample(prev_reset - timedelta(hours=2), "antigravity", "weekly", 56.0, prev_reset),
+            # Current week Day 1: 20% burst in first 4 hours
+            UsageSample(NOW - timedelta(hours=2), "antigravity", "weekly", 10.0, curr_reset),
+        ]
+        window = UsageWindow(
+            caption="Weekly",
+            kind="weekly",
+            used_percent=20.0,
+            resets_at=curr_reset,
+            starts_at=curr_start,
+        )
+        res = compute_window_analytics(window, samples, NOW)
+        # 24h warning still triggers (20% > 14.3%), while Bayesian pace shrinks between 8%/d and 20%/d
+        self.assertEqual(res["daily_warning_level"], "exceeded")
+        self.assertGreater(res["burn_rate_per_day"], 9.0)
+        self.assertLess(res["burn_rate_per_day"], 16.0)
 
     def test_snapshot_includes_analytics_on_each_window(self) -> None:
         window = UsageWindow(
@@ -153,6 +246,7 @@ class TestAnalytics(unittest.TestCase):
         analytics = payload["windows"][0]["analytics"]
         self.assertIn("depletion_probability", analytics)
         self.assertIn("burn_rate_per_hour", analytics)
+        self.assertIn("daily_warning_level", analytics)
         self.assertIn("history_points", analytics)
 
 
