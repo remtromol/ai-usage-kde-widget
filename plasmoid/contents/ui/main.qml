@@ -51,12 +51,12 @@ PlasmoidItem {
         Logic.parseJson(Plasmoid.configuration.trackedProviders, Catalog.providerIds())
     )
     readonly property var panelProviders: Logic.knownIds(
-        Logic.parseJson(Plasmoid.configuration.panelProviders, ["claude", "codex"])
+        Logic.parseJson(Plasmoid.configuration.panelProviders, ["antigravity", "claude"])
     )
     readonly property var configuredMetrics: {
         const parsed = Logic.parseJson(Plasmoid.configuration.providerMetrics, null)
         return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? parsed : {"claude": ["weekly"], "codex": ["weekly"]}
+            ? parsed : {"antigravity": ["session", "weekly", "claude_pool", "claude_pool_weekly"], "claude": ["weekly"]}
     }
     readonly property var installedProviderIds: root.snapshot.installed_provider_ids || []
     readonly property var visibleProviders: {

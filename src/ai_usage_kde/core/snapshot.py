@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable, Optional
 
+from .analytics import compute_window_analytics
 from .catalog import CATALOG_BY_ID, PROVIDER_IDS, catalog_json
 from .discovery import detect_installed_providers
 from .environment import LoginShellEnvironment
+from .history import UsageHistoryStore, default_history_path
 from .model import (
     BillingUsage,
     FailureKind,
@@ -67,8 +69,43 @@ def _reset_detail_dict(detail: Optional[ResetDetail]) -> Optional[dict]:
     return {"source": detail.source, "resets": _resets_dict(detail.resets)}
 
 
-def provider_dict(usage: ProviderUsage) -> dict:
+def provider_dict(
+    usage: ProviderUsage,
+    *,
+    history_store: Optional[UsageHistoryStore] = None,
+    now: Optional[datetime] = None,
+) -> dict:
     measured_at = usage.last_updated
+    reference_now = measured_at or now or _utc_now()
+    windows_payload = []
+    for window in usage.windows:
+        samples = (
+            history_store.query_samples(
+                usage.provider_id,
+                window.kind,
+                since=reference_now - timedelta(days=14),
+            )
+            if history_store is not None
+            else ()
+        )
+        windows_payload.append(
+            {
+                "caption": window.caption,
+                "kind": window.kind,
+                "used_percent": window.used_percent,
+                "color": threshold_color(window.used_percent),
+                "resets_at": _iso(window.resets_at),
+                "starts_at": _iso(window.starts_at),
+                # When a session runs out at its pace so far, measured when it
+                # was read; only when that comes before its reset.
+                "exhausts_at": _iso(
+                    window.projected_exhaustion(measured_at)
+                    if measured_at is not None
+                    else None
+                ),
+                "analytics": compute_window_analytics(window, samples, reference_now),
+            }
+        )
     return {
         "provider_id": usage.provider_id,
         "display_name": usage.display_name,
@@ -85,24 +122,7 @@ def provider_dict(usage: ProviderUsage) -> dict:
         "billing_usage": _billing_dict(usage.billing_usage),
         "resets": _resets_dict(usage.resets),
         "reset_detail": _reset_detail_dict(usage.reset_detail),
-        "windows": [
-            {
-                "caption": window.caption,
-                "kind": window.kind,
-                "used_percent": window.used_percent,
-                "color": threshold_color(window.used_percent),
-                "resets_at": _iso(window.resets_at),
-                "starts_at": _iso(window.starts_at),
-                # When a session runs out at its pace so far, measured when it
-                # was read; only when that comes before its reset.
-                "exhausts_at": _iso(
-                    window.projected_exhaustion(measured_at)
-                    if measured_at is not None
-                    else None
-                ),
-            }
-            for window in usage.windows
-        ],
+        "windows": windows_payload,
     }
 
 
@@ -127,8 +147,10 @@ def build_snapshot(
     installed_provider_ids: Optional[Iterable[str]] = None,
     generated_at: Optional[datetime] = None,
     tags: Optional[dict[str, str]] = None,
+    history_store: Optional[UsageHistoryStore] = None,
 ) -> dict:
     usage_list = list(usages)
+    now = generated_at or _utc_now()
     installed = (
         list(installed_provider_ids)
         if installed_provider_ids is not None
@@ -137,12 +159,15 @@ def build_snapshot(
     installed_set = set(installed)
     return {
         "schema_version": SCHEMA_VERSION,
-        "generated_at": _iso(generated_at or _utc_now()),
+        "generated_at": _iso(now),
         "catalog": catalog_json(),
         "installed_provider_ids": [
             provider_id for provider_id in PROVIDER_IDS if provider_id in installed_set
         ],
-        "providers": [provider_dict(usage) for usage in usage_list],
+        "providers": [
+            provider_dict(usage, history_store=history_store, now=now)
+            for usage in usage_list
+        ],
         "login_tags": dict(tags or {}),
     }
 
@@ -224,6 +249,8 @@ def collect_snapshot(
     availability_detector: Callable[..., set[str]] = detect_installed_providers,
     reset_details: Iterable[str] = (),
     login_tag_providers: Iterable[str] = (),
+    history_store: Optional[UsageHistoryStore] = None,
+    record_history: bool = True,
 ) -> dict:
     """Detect, filter, and concurrently refresh tracked installed providers."""
     environment = environment or LoginShellEnvironment()
@@ -263,7 +290,19 @@ def collect_snapshot(
         (provider_id for provider_id in login_tag_providers if provider_id in installed),
         environment,
     )
-    return build_snapshot(usages, installed_provider_ids=installed, tags=tags)
+    store = history_store
+    if store is None and record_history:
+        store = UsageHistoryStore(
+            default_history_path(environment.value("XDG_DATA_HOME"))
+        )
+    if store is not None and record_history:
+        store.record_snapshot(usages)
+    return build_snapshot(
+        usages,
+        installed_provider_ids=installed,
+        tags=tags,
+        history_store=store,
+    )
 
 
 def catalog_snapshot() -> dict:

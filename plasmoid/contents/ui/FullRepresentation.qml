@@ -189,6 +189,19 @@ PlasmaExtras.Representation {
                     }
                 }
 
+                Kirigami.Separator {
+                    Layout.fillWidth: true
+                    visible: statsPanel.visible
+                    opacity: 0.5
+                }
+
+                UsageStatsPanel {
+                    id: statsPanel
+                    Layout.fillWidth: true
+                    providers: root.visibleProviders
+                    availableWidth: providerScroll.availableWidth
+                }
+
                 Item {
                     implicitHeight: Kirigami.Units.smallSpacing
                 }

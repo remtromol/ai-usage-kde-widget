@@ -77,85 +77,16 @@ class ProviderCatalogEntry:
 
 PROVIDER_CATALOG = (
     ProviderCatalogEntry(
-        "claude", "Claude Code", ("claude",),
-        ("~/.claude", "~/.config/claude"),
-        ("session", "weekly", "sonnet", "fable", "extra_usage", "resets"),
-        "weekly", "#d97757",
-    ),
-    ProviderCatalogEntry(
-        "codex", "Codex", ("codex",),
-        ("~/.codex", "~/.config/codex"),
-        ("session", "weekly", "spark", "spark_weekly", "credits", "resets"),
-        "weekly", "#10a37f",
-    ),
-    ProviderCatalogEntry(
-        "cursor", "Cursor", ("cursor", "cursor-agent"),
-        ("~/.cursor", "~/.config/Cursor", "~/.config/cursor/auth.json"),
-        ("total_usage", "auto_usage", "api_usage", "extra_usage"),
-        "total_usage", "#5b5bd6",
-    ),
-    ProviderCatalogEntry(
         "antigravity", "Antigravity", ("antigravity", "agy", "agy-ide"),
         ("~/.config/Antigravity", "~/.antigravity"),
         ("session", "weekly", "argon_weekly", "claude_pool", "claude_pool_weekly"),
         "weekly", "#4285f4",
     ),
     ProviderCatalogEntry(
-        "copilot", "GitHub Copilot", ("copilot", "github-copilot"),
-        (
-            "~/.config/github-copilot/apps.json",
-            "~/.config/github-copilot/hosts.json",
-            "~/.config/gh/hosts.yml",
-        ),
-        ("credits", "chat", "completions"),
-        "credits", "#8957e5",
-    ),
-    ProviderCatalogEntry(
-        "devin", "Devin", ("devin",),
-        ("~/.local/share/devin", "~/.config/Devin"),
-        ("daily", "weekly"),
-        "weekly", "#2f81f7",
-    ),
-    ProviderCatalogEntry(
-        "grok", "Grok", ("grok",),
-        ("~/.grok",),
-        ("weekly",),
-        "weekly", "#111111",
-    ),
-    ProviderCatalogEntry(
-        "kiro", "Kiro", ("kiro", "kiro-cli"),
-        (
-            "~/.aws/sso/cache/kiro-auth-token.json",
-            "~/.aws/sso/cache/kiro-auth-token-cli.json",
-            "~/.kiro",
-            "~/.config/Kiro",
-            "~/.local/bin/kiro-cli",
-        ),
-        ("credits", "free_trial", "extra_usage"),
-        "credits", "#9046ff",
-    ),
-    ProviderCatalogEntry(
-        "zai", "Z.ai", (),
-        (),
-        ("session", "daily", "weekly", "web_searches"),
-        "weekly", "#2563eb",
-        detected_by_credential=True,
-    ),
-    # The command-code package installs `cmd`, `commandcode`, and
-    # `command-code` together. `cmd` alone is too generic a name to count as
-    # Command Code, and the other two always come with it.
-    ProviderCatalogEntry(
-        "commandcode", "Command Code", ("commandcode", "command-code"),
-        ("~/.commandcode",),
-        ("session", "weekly"),
-        "weekly", "#f97316",
-    ),
-    ProviderCatalogEntry(
-        "tokenharbor", "Token Harbor", (),
-        (),
-        ("weekly",),
-        "weekly", "#0ea5e9",
-        detected_by_credential=True,
+        "claude", "Claude Code", ("claude",),
+        ("~/.claude", "~/.config/claude"),
+        ("session", "weekly", "sonnet", "fable", "extra_usage", "resets"),
+        "weekly", "#d97757",
     ),
 )
 

@@ -13,10 +13,10 @@ KCM.ScrollViewKCM {
 
     property string cfg_trackedProviders: JSON.stringify(Catalog.providerIds())
     property string cfg_trackedProvidersDefault: JSON.stringify(Catalog.providerIds())
-    property string cfg_panelProviders: "[\"claude\",\"codex\"]"
-    property string cfg_panelProvidersDefault: "[\"claude\",\"codex\"]"
-    property string cfg_providerMetrics: "{\"claude\":[\"weekly\"],\"codex\":[\"weekly\"]}"
-    property string cfg_providerMetricsDefault: "{\"claude\":[\"weekly\"],\"codex\":[\"weekly\"]}"
+    property string cfg_panelProviders: "[\"antigravity\",\"claude\"]"
+    property string cfg_panelProvidersDefault: "[\"antigravity\",\"claude\"]"
+    property string cfg_providerMetrics: "{\"antigravity\":[\"session\",\"weekly\",\"claude_pool\",\"claude_pool_weekly\"],\"claude\":[\"weekly\"]}"
+    property string cfg_providerMetricsDefault: "{\"antigravity\":[\"session\",\"weekly\",\"claude_pool\",\"claude_pool_weekly\"],\"claude\":[\"weekly\"]}"
     property string cfg_providerOrder: "[]"
     property string cfg_providerOrderDefault: "[]"
     property string cfg_usageMode: "remaining"
@@ -59,7 +59,7 @@ KCM.ScrollViewKCM {
     }
 
     function panel() {
-        return Logic.knownIds(Logic.parseJson(page.cfg_panelProviders, ["claude", "codex"]))
+        return Logic.knownIds(Logic.parseJson(page.cfg_panelProviders, ["antigravity", "claude"]))
     }
 
     function metrics() {
