@@ -365,6 +365,51 @@ def test_local_endpoints_belong_to_antigravity_only():
     ]
 
 
+def test_local_endpoints_read_csrf_token_from_language_server_environment():
+    inspector = FakeInspector(
+        [
+            LocalProcess(20, "/home/me/Software/Antigravity-x64/resources/bin/language_server"),
+            LocalProcess(21, "/opt/antigravity/resources/bin/language_server"),
+        ],
+        {
+            20: ProcessCommandLine(
+                ("language_server", "--override_ide_name", "antigravity"),
+                ("ANTIGRAVITY_SERVER_CSRF_TOKEN=server-env-csrf",),
+            ),
+            21: ProcessCommandLine(
+                ("language_server",),
+                ("ANTIGRAVITY_CSRF_TOKEN=fallback-env-csrf",),
+            ),
+        },
+        {20: [4400], 21: [4500]},
+    )
+    endpoints = AntigravityLocalClient(inspector=inspector).endpoints()
+    assert [(endpoint.url, endpoint.csrf_token) for endpoint in endpoints] == [
+        (f"https://127.0.0.1:4400{LOCAL_SUMMARY_PATH}", "server-env-csrf"),
+        (f"http://127.0.0.1:4400{LOCAL_SUMMARY_PATH}", "server-env-csrf"),
+        (f"https://127.0.0.1:4500{LOCAL_SUMMARY_PATH}", "fallback-env-csrf"),
+        (f"http://127.0.0.1:4500{LOCAL_SUMMARY_PATH}", "fallback-env-csrf"),
+    ]
+
+
+def test_portable_antigravity_path_matches_without_identity_flags():
+    inspector = FakeInspector(
+        [LocalProcess(22, "/home/me/Software/Antigravity-x64/resources/bin/language_server")],
+        {
+            22: ProcessCommandLine(
+                ("language_server",),
+                ("ANTIGRAVITY_SERVER_CSRF_TOKEN=portable-csrf",),
+            ),
+        },
+        {22: [4600]},
+    )
+    endpoints = AntigravityLocalClient(inspector=inspector).endpoints()
+    assert [(endpoint.url, endpoint.csrf_token) for endpoint in endpoints] == [
+        (f"https://127.0.0.1:4600{LOCAL_SUMMARY_PATH}", "portable-csrf"),
+        (f"http://127.0.0.1:4600{LOCAL_SUMMARY_PATH}", "portable-csrf"),
+    ]
+
+
 def test_local_summary_sends_the_csrf_token_to_loopback_only():
     inspector = FakeInspector(
         [LocalProcess(11, "/opt/antigravity/language_server_linux_arm")],

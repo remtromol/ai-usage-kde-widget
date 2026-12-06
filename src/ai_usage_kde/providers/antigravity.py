@@ -549,7 +549,11 @@ class AntigravityLocalClient:
                 command_line,
             ):
                 continue
-            csrf_token = command_line.value("--csrf_token")
+            csrf_token = (
+                command_line.value("--csrf_token")
+                or command_line.environment_value("ANTIGRAVITY_SERVER_CSRF_TOKEN")
+                or command_line.environment_value(CSRF_ENVIRONMENT_NAME)
+            )
             if not csrf_token:
                 continue
             for port in self.inspector.listening_ports(process.pid):
@@ -598,7 +602,7 @@ def belongs_to_antigravity(executable_path: str, command_line) -> bool:
     if identities:
         return any(identity in _APP_MARKERS for identity in identities)
     path = executable_path.lower()
-    return "/antigravity.app/" in path or "/antigravity/" in path
+    return "/antigravity.app/" in path or "/antigravity/" in path or "/antigravity-" in path
 
 
 def _endpoints(port: int, schemes: tuple[str, ...], csrf_token: Optional[str]) -> list[LocalEndpoint]:
